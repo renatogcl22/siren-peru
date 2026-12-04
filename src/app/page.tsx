@@ -18,7 +18,7 @@ import TopZonas, { ZonaCriticaItem } from "@/components/TopZonas";
 import ChartsSection, { CiudadLluvia, NoaaSeriesItem } from "@/components/ChartsSection";
 import MapWrapper from "@/components/MapWrapper";
 import DistrictModal, { SelectedDistrict } from "@/components/DistrictModal";
-import type { MapReporte, MapSearchTarget } from "@/components/MapPeru";
+import type { MapReporte, MapSearchTarget, RegionRiskInfo } from "@/components/MapPeru";
 import PageHeader from "@/components/PageHeader";
 import IncidentIcon from "@/components/IncidentIcon";
 import {
@@ -250,6 +250,33 @@ export default function Dashboard() {
       .sort((a, b) => b.score - a.score)
       .slice(0, 5);
   }, [clima, reportesValidados]);
+
+  // Riesgo por departamento para pintar el Semáforo Nacional en el mapa
+  const regionRisks: RegionRiskInfo[] = useMemo(() => {
+    if (!clima?.ciudades) return [];
+    const cityToDep: Record<string, string[]> = {
+      Tumbes: ["TUMBES"],
+      Piura: ["PIURA"],
+      Chiclayo: ["LAMBAYEQUE"],
+      Trujillo: ["LA LIBERTAD"],
+      Chimbote: ["ANCASH"],
+      Lima: ["LIMA", "CALLAO"],
+    };
+
+    const result: RegionRiskInfo[] = [];
+    for (const ciudad of clima.ciudades) {
+      const deps = cityToDep[ciudad.nombre] || [];
+      for (const dep of deps) {
+        result.push({
+          dep,
+          score: ciudad.scoreBase,
+          nivel: ciudad.color,
+          motivo: ciudad.motivo,
+        });
+      }
+    }
+    return result;
+  }, [clima]);
 
   // Nivel de alerta general coherente con datos reales (clima + reportes críticos)
   const alertaBanner = useMemo(() => {
@@ -604,6 +631,7 @@ export default function Dashboard() {
                 onClearTarget={() => setBuscarTarget(null)}
                 geoData={geoCollection}
                 reportes={reportes}
+                regionRisks={regionRisks}
               />
             </div>
           </div>

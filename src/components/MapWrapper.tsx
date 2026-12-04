@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import type { SelectedDistrict } from "./DistrictModal";
-import type { MapReporte, MapSearchTarget } from "./MapPeru";
+import type { MapReporte, MapSearchTarget, RegionRiskInfo } from "./MapPeru";
 import type { GeoJsonFeature } from "@/lib/geoUtils";
 
 const MapPeru = dynamic(() => import("./MapPeru"), {
@@ -20,12 +20,14 @@ export default function MapWrapper({
   onClearTarget,
   geoData,
   reportes,
+  regionRisks,
 }: {
   onSelectDistrict: (distrito: SelectedDistrict) => void;
   buscarTarget: MapSearchTarget | null;
   onClearTarget?: () => void;
   geoData?: { type: "FeatureCollection"; features: GeoJsonFeature[] } | null;
   reportes?: MapReporte[];
+  regionRisks?: RegionRiskInfo[];
 }) {
   return (
     <MapPeru
@@ -34,6 +36,7 @@ export default function MapWrapper({
       onClearTarget={onClearTarget}
       geoData={geoData}
       reportes={reportes}
+      regionRisks={regionRisks}
     />
   );
 }
