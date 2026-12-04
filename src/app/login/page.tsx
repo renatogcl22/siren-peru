@@ -40,18 +40,85 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-dvh w-full bg-white grid grid-cols-1 lg:grid-cols-2 p-3 sm:p-4 gap-4">
-      {/* PANEL IZQUIERDO — Desenfoque orgánico morado/lavanda + frase editorial */}
+      <style>{`
+        @keyframes lavaBlobOne {
+          0%, 100% {
+            transform: translate3d(0px, 0px, 0) scale(1);
+            background-color: rgba(139, 92, 246, 0.72);
+          }
+          25% {
+            transform: translate3d(95px, -110px, 0) scale(1.16);
+            background-color: rgba(99, 102, 241, 0.68);
+          }
+          50% {
+            transform: translate3d(170px, -25px, 0) scale(0.94);
+            background-color: rgba(56, 189, 248, 0.66);
+          }
+          75% {
+            transform: translate3d(55px, -150px, 0) scale(1.12);
+            background-color: rgba(236, 72, 153, 0.64);
+          }
+        }
+
+        @keyframes lavaBlobTwo {
+          0%, 100% {
+            transform: translate3d(0px, 0px, 0) scale(1);
+            background-color: rgba(168, 85, 247, 0.62);
+          }
+          30% {
+            transform: translate3d(-115px, -95px, 0) scale(1.18);
+            background-color: rgba(244, 114, 182, 0.62);
+          }
+          60% {
+            transform: translate3d(-45px, 55px, 0) scale(0.9);
+            background-color: rgba(251, 146, 60, 0.58);
+          }
+          85% {
+            transform: translate3d(65px, -45px, 0) scale(1.1);
+            background-color: rgba(192, 132, 252, 0.65);
+          }
+        }
+
+        @keyframes lavaBlobThree {
+          0%, 100% {
+            transform: translate3d(0px, 0px, 0) scale(1);
+            background-color: rgba(196, 181, 253, 0.75);
+          }
+          33% {
+            transform: translate3d(-90px, 120px, 0) scale(1.15);
+            background-color: rgba(129, 140, 248, 0.65);
+          }
+          66% {
+            transform: translate3d(-160px, -40px, 0) scale(0.92);
+            background-color: rgba(45, 212, 191, 0.52);
+          }
+        }
+
+        .lava-blob-1 {
+          animation: lavaBlobOne 16s ease-in-out infinite;
+          will-change: transform, background-color;
+        }
+        .lava-blob-2 {
+          animation: lavaBlobTwo 21s ease-in-out infinite;
+          will-change: transform, background-color;
+        }
+        .lava-blob-3 {
+          animation: lavaBlobThree 19s ease-in-out infinite;
+          will-change: transform, background-color;
+        }
+      `}</style>
+
+      {/* PANEL IZQUIERDO — Efecto lámpara de lava con cambio suave de color + frase editorial */}
       <div className="relative overflow-hidden rounded-[2rem] bg-[#F6F3FC] p-7 sm:p-10 lg:p-12 flex flex-col justify-between min-h-[240px] lg:min-h-full">
-        {/* Capas difuminadas estilo mesh gradient */}
+        {/* Orbes fluidos estilo lámpara de lava */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
-          <div className="absolute -bottom-24 -left-16 w-[440px] h-[440px] rounded-full bg-[#8B5CF6]/65 blur-[100px]" />
-          <div className="absolute bottom-8 left-1/3 w-[380px] h-[380px] rounded-full bg-[#A855F7]/55 blur-[110px]" />
-          <div className="absolute top-1/4 -right-20 w-[360px] h-[360px] rounded-full bg-[#C4B5FD]/70 blur-[95px]" />
-          <div className="absolute -top-20 -left-10 w-[320px] h-[320px] rounded-full bg-white/85 blur-[80px]" />
-          <div className="absolute -bottom-16 right-4 w-[280px] h-[280px] rounded-full bg-[#DDD6FE]/80 blur-[85px]" />
+          <div className="lava-blob-1 absolute -bottom-24 -left-16 w-[430px] h-[430px] rounded-full blur-[95px]" />
+          <div className="lava-blob-2 absolute bottom-6 left-1/3 w-[380px] h-[380px] rounded-full blur-[105px]" />
+          <div className="lava-blob-3 absolute top-1/4 -right-20 w-[350px] h-[350px] rounded-full blur-[95px]" />
+          <div className="absolute -top-24 -left-12 w-[320px] h-[320px] rounded-full bg-white/80 blur-[80px]" />
         </div>
 
         {/* Marca arriba a la izquierda */}
