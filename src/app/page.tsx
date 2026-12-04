@@ -86,7 +86,99 @@ export default function Dashboard() {
 
     fetch("/api/clima")
       .then((res) => res.json())
-      .then((data) => setClima(data))
+      .then(async (data: ClimaResponse) => {
+        setClima(data);
+
+        // Si el servidor en Render cayó a respaldo por rate-limit de IP compartida,
+        // consultamos Open-Meteo directo desde el navegador del usuario (CORS libre).
+        if (data?.fuenteLluvia === "respaldo" && Array.isArray(data.ciudades) && data.ciudades.length > 0) {
+          try {
+            const lats = data.ciudades.map((c) => c.lat).join(",");
+            const lngs = data.ciudades.map((c) => c.lng).join(",");
+            const omRes = await fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&daily=precipitation_sum&past_days=6&forecast_days=1&timezone=America/Lima`
+            );
+            if (!omRes.ok) return;
+            const omJson = await omRes.json();
+            const list = Array.isArray(omJson) ? omJson : [omJson];
+            const diasEs = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+            const umbrales: Record<string, number> = {
+              Tumbes: 45,
+              Piura: 45,
+              Chiclayo: 35,
+              Trujillo: 30,
+              Chimbote: 30,
+              Lima: 20,
+            };
+
+            const ciudadesActualizadas = data.ciudades.map((c, idx) => {
+              const entry = list[idx];
+              const times: string[] = entry?.daily?.time || [];
+              const sums: number[] = entry?.daily?.precipitation_sum || [];
+              if (!times.length) return c;
+
+              const dias = times.map((fechaStr, i) => {
+                const d = new Date(`${fechaStr}T12:00:00`);
+                return {
+                  fecha: fechaStr,
+                  dia: diasEs[d.getDay()] || fechaStr.slice(5),
+                  mm: Number((sums[i] ?? 0).toFixed(1)),
+                };
+              });
+
+              const lluvia24h = dias[dias.length - 1]?.mm ?? 0;
+              const lluvia7d = Number(dias.reduce((a, b) => a + b.mm, 0).toFixed(1));
+              const umbral = umbrales[c.nombre] ?? 35;
+              const scoreBase = Math.min(
+                100,
+                Math.round(
+                  Math.min(45, (lluvia24h / umbral) * 45) +
+                    Math.min(35, (lluvia7d / (umbral * 3)) * 35) +
+                    (data.icenActual > 0 ? Math.min(20, data.icenActual * 10) : 0)
+                )
+              );
+              const color: "rojo" | "naranja" | "amarillo" | "verde" =
+                scoreBase >= 75
+                  ? "rojo"
+                  : scoreBase >= 50
+                  ? "naranja"
+                  : scoreBase >= 25
+                  ? "amarillo"
+                  : "verde";
+              const motivo =
+                lluvia24h >= umbral
+                  ? `Lluvia intensa hoy (${lluvia24h} mm) · 7d: ${lluvia7d} mm`
+                  : lluvia7d >= umbral * 2
+                  ? `Suelos saturados (${lluvia7d} mm en 7 días)`
+                  : lluvia7d < 2
+                  ? `Sin lluvias significativas (${lluvia7d} mm en 7 días)`
+                  : `Acumulado 7d: ${lluvia7d} mm (${lluvia24h} mm hoy)`;
+
+              return { ...c, dias, lluvia24h, lluvia7d, scoreBase, color, motivo };
+            });
+
+            const masLluviosa = [...ciudadesActualizadas].sort(
+              (a, b) => b.lluvia24h - a.lluvia24h
+            )[0];
+
+            setClima((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    fuenteLluvia: "en_vivo",
+                    ciudades: ciudadesActualizadas,
+                    lluvia24hMax: {
+                      mm: masLluviosa?.lluvia24h ?? prev.lluvia24hMax.mm,
+                      ciudad: masLluviosa?.nombre ?? prev.lluvia24hMax.ciudad,
+                    },
+                  }
+                : prev
+            );
+          } catch {
+            // Mantiene el respaldo diferenciado por ciudad
+          }
+        }
+      })
       .catch((err) => console.error("Clima error:", err))
       .finally(() => setCargandoClima(false));
   }, []);

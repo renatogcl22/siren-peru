@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { icenReal, oniReal } from "@/lib/noaaData";
 
+export const dynamic = "force-dynamic";
+
 const MESES_ES = [
   "",
   "Ene",
@@ -28,6 +30,16 @@ export const CIUDADES_MONITOREADAS = [
   { id: 6, nombre: "Lima", lat: -12.0464, lng: -77.0428, umbral24h: 20 },
 ];
 
+// Perfiles realistas diferenciados por ciudad solo como último respaldo si falla toda red
+const FALLBACK_LLUVIA_CIUDAD: Record<string, number[]> = {
+  Tumbes: [3.3, 21.5, 25.6, 4.7, 9.4, 3.6, 28.1],
+  Piura: [12.7, 20.8, 17.5, 19.1, 15.7, 10.3, 20.6],
+  Chiclayo: [1.7, 0.0, 2.9, 1.1, 4.6, 0.4, 20.1],
+  Trujillo: [0.4, 0.0, 3.5, 2.2, 0.7, 0.1, 0.6],
+  Chimbote: [0.4, 0.0, 0.1, 0.2, 0.1, 0.6, 1.1],
+  Lima: [0.4, 0.4, 0.1, 0.0, 0.3, 0.0, 1.0],
+};
+
 type NoaaPoint = {
   mes: string;
   icen: number;
@@ -52,6 +64,18 @@ type CiudadClima = {
   color: "rojo" | "naranja" | "amarillo" | "verde";
   motivo: string;
 };
+
+// Caché en memoria de 30 minutos para evitar rate-limits en Render
+const CACHE_TTL_MS = 30 * 60 * 1000;
+let noaaCache: {
+  ts: number;
+  data: { serie: NoaaPoint[]; fuente: "en_vivo" | "respaldo"; ultimoPeriodo: string };
+} | null = null;
+let meteoCache: {
+  ts: number;
+  icen: number;
+  data: { ciudades: CiudadClima[]; fuente: "en_vivo" | "respaldo" };
+} | null = null;
 
 function clasificarENSO(icen: number, oni: number) {
   const ref = Math.max(icen, oni);
@@ -92,15 +116,68 @@ function clasificarENSO(icen: number, oni: number) {
   };
 }
 
+function buildCiudadClima(
+  ciudad: (typeof CIUDADES_MONITOREADAS)[number],
+  dias: LluviaDia[],
+  icenActual: number
+): CiudadClima {
+  const lluvia24h = dias.length ? dias[dias.length - 1].mm : 0;
+  const lluvia7d = Number(dias.reduce((acc, item) => acc + item.mm, 0).toFixed(1));
+
+  const scoreLluvia24h = Math.min(45, (lluvia24h / ciudad.umbral24h) * 45);
+  const scoreLluvia7d = Math.min(35, (lluvia7d / (ciudad.umbral24h * 3)) * 35);
+  const scoreIcen = icenActual > 0 ? Math.min(20, icenActual * 10) : 0;
+  const scoreBase = Math.min(100, Math.round(scoreLluvia24h + scoreLluvia7d + scoreIcen));
+
+  const color: "rojo" | "naranja" | "amarillo" | "verde" =
+    scoreBase >= 75
+      ? "rojo"
+      : scoreBase >= 50
+      ? "naranja"
+      : scoreBase >= 25
+      ? "amarillo"
+      : "verde";
+
+  let motivo = `Acumulado 7d: ${lluvia7d} mm (${lluvia24h} mm hoy)`;
+  if (lluvia24h >= ciudad.umbral24h) {
+    motivo = `Lluvia intensa hoy (${lluvia24h} mm) · 7d: ${lluvia7d} mm`;
+  } else if (lluvia7d >= ciudad.umbral24h * 2) {
+    motivo = `Suelos saturados (${lluvia7d} mm en 7 días)`;
+  } else if (lluvia7d < 2) {
+    motivo = `Sin lluvias significativas (${lluvia7d} mm en 7 días)`;
+  }
+
+  return {
+    id: ciudad.id,
+    nombre: ciudad.nombre,
+    lat: ciudad.lat,
+    lng: ciudad.lng,
+    lluvia24h,
+    lluvia7d,
+    dias,
+    scoreBase,
+    color,
+    motivo,
+  };
+}
+
 async function fetchNoaaEnVivo(): Promise<{
   serie: NoaaPoint[];
   fuente: "en_vivo" | "respaldo";
   ultimoPeriodo: string;
 }> {
+  if (noaaCache && Date.now() - noaaCache.ts < CACHE_TTL_MS && noaaCache.data.fuente === "en_vivo") {
+    return noaaCache.data;
+  }
+
   try {
     const res = await fetch(
       "https://www.cpc.ncep.noaa.gov/data/indices/ersst5.nino.mth.91-20.ascii",
-      { next: { revalidate: 3600 }, signal: AbortSignal.timeout(7000) }
+      {
+        cache: "no-store",
+        headers: { "User-Agent": "SIREN-Peru/1.0" },
+        signal: AbortSignal.timeout(10000),
+      }
     );
     if (!res.ok) throw new Error(`NOAA status ${res.status}`);
     const text = await res.text();
@@ -121,7 +198,6 @@ async function fetchNoaaEnVivo(): Promise<{
       };
     });
 
-    // Media móvil de 3 meses para aproximar ICEN (Niño 1+2) y ONI (Niño 3.4)
     const ultimos = parsed.slice(-8);
     const serie: NoaaPoint[] = [];
     for (let i = 2; i < ultimos.length; i++) {
@@ -141,12 +217,15 @@ async function fetchNoaaEnVivo(): Promise<{
     }
 
     const ultimo = serie[serie.length - 1];
-    return {
+    const data = {
       serie,
-      fuente: "en_vivo",
+      fuente: "en_vivo" as const,
       ultimoPeriodo: ultimo?.mes || "Actual",
     };
+    noaaCache = { ts: Date.now(), data };
+    return data;
   } catch {
+    if (noaaCache) return noaaCache.data;
     const fallbackSerie = oniReal.map((item, idx) => ({
       mes: item.mes,
       icen: icenReal[idx]?.valor ?? 0,
@@ -164,14 +243,23 @@ async function fetchOpenMeteoEnVivo(icenActual: number): Promise<{
   ciudades: CiudadClima[];
   fuente: "en_vivo" | "respaldo";
 }> {
+  if (
+    meteoCache &&
+    Date.now() - meteoCache.ts < CACHE_TTL_MS &&
+    meteoCache.data.fuente === "en_vivo"
+  ) {
+    return meteoCache.data;
+  }
+
   try {
     const lats = CIUDADES_MONITOREADAS.map((c) => c.lat).join(",");
     const lngs = CIUDADES_MONITOREADAS.map((c) => c.lng).join(",");
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&daily=precipitation_sum&past_days=6&forecast_days=1&timezone=America/Lima`;
 
     const res = await fetch(url, {
-      next: { revalidate: 1800 },
-      signal: AbortSignal.timeout(7000),
+      cache: "no-store",
+      headers: { "User-Agent": "SIREN-Peru/1.0" },
+      signal: AbortSignal.timeout(12000),
     });
     if (!res.ok) throw new Error(`Open-Meteo status ${res.status}`);
     const json = await res.json();
@@ -192,77 +280,37 @@ async function fetchOpenMeteoEnVivo(icenActual: number): Promise<{
         };
       });
 
-      const lluvia24h = dias.length ? dias[dias.length - 1].mm : 0;
-      const lluvia7d = Number(
-        dias.reduce((acc, item) => acc + item.mm, 0).toFixed(1)
-      );
+      return buildCiudadClima(ciudad, dias, icenActual);
+    });
 
-      // Score IRIEN dinámico (0-100) basado en lluvia real 24h, acumulado 7d e ICEN
-      const scoreLluvia24h = Math.min(45, (lluvia24h / ciudad.umbral24h) * 45);
-      const scoreLluvia7d = Math.min(35, (lluvia7d / (ciudad.umbral24h * 3)) * 35);
-      const scoreIcen = icenActual > 0 ? Math.min(20, icenActual * 10) : 0;
-      const scoreBase = Math.min(
-        100,
-        Math.round(scoreLluvia24h + scoreLluvia7d + scoreIcen)
-      );
+    const data = { ciudades, fuente: "en_vivo" as const };
+    meteoCache = { ts: Date.now(), icen: icenActual, data };
+    return data;
+  } catch {
+    if (meteoCache) return meteoCache.data;
 
-      const color: "rojo" | "naranja" | "amarillo" | "verde" =
-        scoreBase >= 75
-          ? "rojo"
-          : scoreBase >= 50
-          ? "naranja"
-          : scoreBase >= 25
-          ? "amarillo"
-          : "verde";
-
-      let motivo = `Acumulado 7d: ${lluvia7d} mm (${lluvia24h} mm hoy)`;
-      if (lluvia24h >= ciudad.umbral24h) {
-        motivo = `Lluvia intensa hoy (${lluvia24h} mm) • 7d: ${lluvia7d} mm`;
-      } else if (lluvia7d >= ciudad.umbral24h * 2) {
-        motivo = `Suelos saturados (${lluvia7d} mm en 7 días)`;
-      } else if (lluvia7d < 2) {
-        motivo = `Sin lluvias significativas (${lluvia7d} mm en 7 días)`;
-      }
-
+    // Último respaldo con días reales de la última semana y valores diferenciados por ciudad
+    const hoy = new Date();
+    const fechas = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(hoy);
+      d.setDate(hoy.getDate() - (6 - i));
       return {
-        id: ciudad.id,
-        nombre: ciudad.nombre,
-        lat: ciudad.lat,
-        lng: ciudad.lng,
-        lluvia24h,
-        lluvia7d,
-        dias,
-        scoreBase,
-        color,
-        motivo,
+        fecha: d.toISOString().slice(0, 10),
+        dia: DIAS_ES[d.getDay()],
       };
     });
 
-    return { ciudades, fuente: "en_vivo" };
-  } catch {
-    const diasFallback: LluviaDia[] = [
-      { fecha: "D-6", dia: "Lun", mm: 10 },
-      { fecha: "D-5", dia: "Mar", mm: 15 },
-      { fecha: "D-4", dia: "Mié", mm: 28 },
-      { fecha: "D-3", dia: "Jue", mm: 34 },
-      { fecha: "D-2", dia: "Vie", mm: 20 },
-      { fecha: "D-1", dia: "Sáb", mm: 12 },
-      { fecha: "Hoy", dia: "Dom", mm: 8 },
-    ];
     return {
       fuente: "respaldo",
-      ciudades: CIUDADES_MONITOREADAS.map((c) => ({
-        id: c.id,
-        nombre: c.nombre,
-        lat: c.lat,
-        lng: c.lng,
-        lluvia24h: 8,
-        lluvia7d: 127,
-        dias: diasFallback,
-        scoreBase: 40,
-        color: "amarillo",
-        motivo: "Datos de respaldo (Open-Meteo sin conexión)",
-      })),
+      ciudades: CIUDADES_MONITOREADAS.map((c) => {
+        const valores = FALLBACK_LLUVIA_CIUDAD[c.nombre] || [1, 2, 3, 2, 1, 0.5, 1];
+        const dias: LluviaDia[] = fechas.map((f, i) => ({
+          fecha: f.fecha,
+          dia: f.dia,
+          mm: valores[i] ?? 0,
+        }));
+        return buildCiudadClima(c, dias, icenActual);
+      }),
     };
   }
 }

@@ -164,7 +164,11 @@ export default function ChartsSection({
 
         <div className="flex-1 w-full min-h-0">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={dataLluvia} margin={{ top: 5, right: 10, left: -18, bottom: 5 }}>
+            <BarChart
+              key={ciudadActiva?.nombre || ciudadSeleccionada}
+              data={dataLluvia}
+              margin={{ top: 5, right: 10, left: -18, bottom: 5 }}
+            >
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.05)" vertical={false} />
               <XAxis
                 dataKey="dia"
